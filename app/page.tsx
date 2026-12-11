@@ -1,9 +1,7 @@
 'use client';
 
-import { useState, useMemo, useEffect, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Badge, Button, Card, Input } from '@qzlcorp/react';
+import { Badge, Card } from '@qzlcorp/react';
 
 type SessionType = {
   id: string;
@@ -16,6 +14,15 @@ type SessionType = {
 };
 
 const SESSION_TYPES: SessionType[] = [
+  {
+    id: 'images',
+    name: 'Image Compare',
+    icon: '🖼️',
+    description: 'Compare PNG, JPEG, WebP, GIF, and SVG images with overlays, wipes, pixel heatmaps, and metadata.',
+    href: '/images',
+    color: 'var(--qzl-primary)',
+    keywords: ['image', 'photo', 'picture', 'visual', 'pixel'],
+  },
   {
     id: "folders",
     name: 'Folder Compare',
@@ -46,47 +53,8 @@ const SESSION_TYPES: SessionType[] = [
 ];
 
 export default function HomePage() {
-  const router = useRouter();
-  const [searchQuery, setSearchQuery] = useState('');
-
-  // ── Recent sessions (localStorage) ────────────────────────────────────────
-  const [recentIds, setRecentIds] = useState<string[]>([]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        const stored = localStorage.getItem('qzl-recent-sessions');
-        if (stored) setRecentIds(JSON.parse(stored));
-      } catch { /* ignore */ }
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  const recordRecent = useCallback((id: string) => {
-    setRecentIds(prev => {
-      const next = [id, ...prev.filter(r => r !== id)].slice(0, 5);
-      try { localStorage.setItem('qzl-recent-sessions', JSON.stringify(next)); } catch { /* ignore */ }
-      return next;
-    });
-  }, []);
-
-  const recentSessions = useMemo(
-    () => recentIds.map(id => SESSION_TYPES.find(s => s.id === id)).filter(Boolean) as typeof SESSION_TYPES,
-    [recentIds]
-  );
-
-  // Filter sessions by search
-  const filteredSessions = useMemo(() => {
-    if (!searchQuery.trim()) return SESSION_TYPES;
-    const q = searchQuery.toLowerCase();
-    return SESSION_TYPES.filter(s =>
-      s.name.toLowerCase().includes(q) ||
-      s.description.toLowerCase().includes(q) ||
-      s.keywords.some(k => k.includes(q))
-    );
-  }, [searchQuery]);
-
   return (
-    <div className="relative h-screen overflow-hidden bg-[var(--qzl-background)]">
+    <div className="relative min-h-screen overflow-y-auto bg-[var(--qzl-background)]">
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         <div className="absolute -left-32 top-[-240px] h-[520px] w-[520px] rounded-full bg-[color-mix(in_srgb,var(--qzl-primary)_10%,transparent)] blur-3xl" />
         <div className="absolute right-[-180px] bottom-[-260px] h-[600px] w-[600px] rounded-full bg-[color-mix(in_srgb,var(--qzl-accent)_8%,transparent)] blur-3xl" />
@@ -102,56 +70,37 @@ export default function HomePage() {
             <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--qzl-text-muted)]">Diff workspace</div>
           </div>
         </Link>
-        <Badge variant="success">Private by design</Badge>
+        <nav className="flex items-center gap-1 sm:gap-2" aria-label="Primary navigation">
+          <Link href="/text" className="rounded-lg px-2 py-2 text-xs font-semibold text-[var(--qzl-text-muted)] no-underline hover:bg-[var(--qzl-surface-muted)] hover:text-[var(--qzl-text)] sm:px-3">Text &amp; Code</Link>
+          <Link href="/files" className="rounded-lg px-2 py-2 text-xs font-semibold text-[var(--qzl-text-muted)] no-underline hover:bg-[var(--qzl-surface-muted)] hover:text-[var(--qzl-text)] sm:px-3">Files</Link>
+          <Link href="/folders" className="rounded-lg px-2 py-2 text-xs font-semibold text-[var(--qzl-text-muted)] no-underline hover:bg-[var(--qzl-surface-muted)] hover:text-[var(--qzl-text)] sm:px-3">Folders</Link>
+          <Link href="/images" className="rounded-lg px-2 py-2 text-xs font-semibold text-[var(--qzl-text-muted)] no-underline hover:bg-[var(--qzl-surface-muted)] hover:text-[var(--qzl-text)] sm:px-3">Images</Link>
+          <Link href="/docs" className="hidden rounded-lg px-3 py-2 text-xs font-semibold text-[var(--qzl-text-muted)] no-underline hover:bg-[var(--qzl-surface-muted)] hover:text-[var(--qzl-text)] md:block">Help</Link>
+          <Badge variant="success" className="hidden lg:inline-flex">Private by design</Badge>
+        </nav>
       </header>
 
-      <main className="relative z-10 mx-auto flex h-[calc(100%-64px)] max-w-[1180px] flex-col px-5 py-8 sm:px-8 sm:py-10">
-        <div className="mb-7 flex items-end justify-between gap-6">
-          <div>
-            <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-[var(--qzl-primary)]">Comparison tools</p>
-            <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">What would you like to compare?</h1>
-          </div>
-          <div className="hidden w-72 md:block">
-            <Input
-              type="search"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Search tools"
-              aria-label="Search comparison tools"
-              className="!min-h-10 !h-10 !rounded-xl"
-            />
-          </div>
+      <main className="relative z-10 mx-auto flex max-w-[1180px] flex-col px-5 py-8 sm:px-8 sm:py-10">
+        <div className="mb-7">
+          <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-[var(--qzl-primary)]">Free browser comparison</p>
+          <h1 className="text-3xl font-bold tracking-tight sm:text-5xl">Compare Files, Folders, Text &amp; Images — Instantly.</h1>
+          <p className="mt-3 max-w-2xl text-base leading-7 text-[var(--qzl-text-muted)]">
+            A free, private comparison tool. No installation. No account. Your files stay on your device.
+          </p>
         </div>
 
-        {recentSessions.length > 0 && (
-          <div className="mb-5 flex items-center gap-2 overflow-hidden">
-            <span className="shrink-0 text-xs font-semibold text-[var(--qzl-text-muted)]">Recent</span>
-            {recentSessions.map(session => (
-              <Link
-                key={session.id}
-                href={session.href}
-                onClick={() => recordRecent(session.id)}
-                className="shrink-0 rounded-full border border-[var(--qzl-border)] bg-[var(--qzl-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--qzl-text-muted)] no-underline transition hover:border-[var(--qzl-primary-border)] hover:text-[var(--qzl-text)]"
-              >
-                {session.name}
-              </Link>
-            ))}
-          </div>
-        )}
-
-        <div className="grid gap-4 md:grid-cols-3">
-          {filteredSessions.map((session, index) => (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {SESSION_TYPES.map((session, index) => (
             <Link
               key={session.id}
               href={session.href}
-              onClick={() => recordRecent(session.id)}
               className="group no-underline"
               aria-label={`Open ${session.name}`}
             >
               <Card elevated className="home-tool-card h-full p-5 sm:p-6">
                 <div className="mb-8 flex items-start justify-between">
                   <div className="grid h-12 w-12 place-items-center rounded-2xl border border-[var(--qzl-primary-border)] bg-[var(--qzl-primary-subtle)] text-xl">
-                    {index === 0 ? '▥' : index === 1 ? '≡' : 'T'}
+                    {session.id === 'images' ? '▧' : session.id === 'folders' ? '▥' : session.id === 'files' ? '≡' : 'T'}
                   </div>
                   <span className="text-xs font-bold text-[var(--qzl-text-soft)]">0{index + 1}</span>
                 </div>
@@ -164,11 +113,6 @@ export default function HomePage() {
               </Card>
             </Link>
           ))}
-          {filteredSessions.length === 0 && (
-            <Card className="col-span-full p-8 text-center text-sm text-[var(--qzl-text-muted)]">
-              No comparison tools match “{searchQuery}”.
-            </Card>
-          )}
         </div>
 
         <div className="mt-auto pt-6">
@@ -178,20 +122,35 @@ export default function HomePage() {
               <span>No account required</span>
               <span>No uploads</span>
             </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => router.push('/text')}
-              className="!h-9"
+            <Link
+              href="/text"
+              className="text-xs font-bold text-[var(--qzl-primary)] no-underline hover:underline"
             >
               Quick text compare →
-            </Button>
+            </Link>
           </div>
         </div>
 
-        <section className="sr-only" aria-label="About QZL Compare">
-          <h2>Free online file, folder and text comparison</h2>
+        <section className="mt-8 grid gap-5 border-t border-[var(--qzl-border)] pt-7 md:grid-cols-2" aria-label="About QZL Compare">
+          <div>
+            <h2 className="mb-2 text-lg font-bold text-[var(--qzl-text)]">Browser-based comparison</h2>
+            <p className="text-sm leading-6 text-[var(--qzl-text-muted)]">
+              Paste text or open text-readable files and folders directly in your browser. Comparison processing stays on your device; no comparison upload is required.
+            </p>
+          </div>
+          <div>
+            <h2 className="mb-2 text-lg font-bold text-[var(--qzl-text)]">Built for practical diff work</h2>
+            <p className="text-sm leading-6 text-[var(--qzl-text-muted)]">
+              Navigate differences, compare line or character changes, filter folder results, and export supported results. Directory selection requires a compatible browser.
+            </p>
+          </div>
         </section>
+        <footer className="mt-8 flex flex-wrap gap-x-5 gap-y-2 border-t border-[var(--qzl-border)] pt-5 text-xs text-[var(--qzl-text-muted)]">
+          <Link className="hover:text-[var(--qzl-text)]" href="/about">About</Link>
+          <Link className="hover:text-[var(--qzl-text)]" href="/docs">Documentation</Link>
+          <Link className="hover:text-[var(--qzl-text)]" href="/privacy">Privacy</Link>
+          <Link className="hover:text-[var(--qzl-text)]" href="/terms">Terms</Link>
+        </footer>
       </main>
     </div>
   );

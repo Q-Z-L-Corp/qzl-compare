@@ -30,8 +30,6 @@ const FILE_SHORTCUTS: ShortcutGroup[] = [
       { keys: ['Ctrl', 'Z'],      description: 'Undo last edit action' },
       { keys: ['Ctrl', 'Y'],      description: 'Redo last undone action' },
       { keys: ['Ctrl', 'Shift', 'Z'], description: 'Redo (alternate)' },
-      { keys: ['Ctrl', 'L'],      description: 'Copy entire left content to right' },
-      { keys: ['Ctrl', 'R'],      description: 'Copy entire right content to left' },
     ],
   },
   {

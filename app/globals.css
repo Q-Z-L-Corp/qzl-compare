@@ -167,6 +167,19 @@ button, input, textarea, select {
   border-bottom: 1px solid rgba(75,85,99,0.15);
   transition: background-color 0.15s ease;
 }
+
+@media (max-width: 767px) {
+  .diff-row {
+    grid-template-columns: 1fr;
+  }
+  .diff-cell.left {
+    border-right: 0;
+    border-bottom: 1px solid var(--bc-border);
+  }
+  .workspace-toolbar {
+    min-height: 52px;
+  }
+}
 .diff-row:hover { background: color-mix(in srgb, var(--qzl-primary) 6%, transparent); }
 .diff-row.current-diff { outline: 2px solid var(--qzl-primary); outline-offset: -2px; background: color-mix(in srgb, var(--qzl-primary) 8%, transparent); }
 

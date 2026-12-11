@@ -1,21 +1,22 @@
 'use client';
 
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
 import { Button } from '@qzlcorp/react';
-import type { DiffOp, ToastMessage, ComparisonOptions } from '@/types';
-import { computeLineDiff } from '@/lib/diff';
+import type { DiffOp, ToastMessage, ComparisonOptions, CanonicalComparisonResult } from '@/types';
+import { compareContent, computeLineDiff, decodeTextFile } from '@/lib/diff';
+import type { StructuredCompareOptions } from '@/services/diffEngine';
 import { countLines } from '@/lib/formatters';
 import { isMinorDiff } from '@/lib/utils';
 import TextCompareView from '@/components/TextCompareView';
 import type { InlineDiffToolState } from '@/components/InlineDiffEditor';
-import MenuBar, { type MenuDefinition } from '@/components/MenuBar';
 import ToolBtn from '@/components/ToolBtn';
 import Toast from '@/components/Toast';
 import KeyboardShortcutsModal from '@/components/KeyboardShortcutsModal';
 import ErrorBoundary from '@/components/ErrorBoundary';
-import EmptyState from '@/components/EmptyState';
 import WorkspaceHeader from '@/components/WorkspaceHeader';
+import StructuredComparisonView from '@/components/StructuredComparisonView';
+import StrategySelector from '@/components/StrategySelector';
+import { trackAnalyticsEvent } from '@/lib/analytics';
 
 type DiffFilter = 'all' | 'diffs' | 'same' | 'context';
 
@@ -25,7 +26,9 @@ const DEFAULT_LEFT_TITLE = 'Untitled 1';
 const DEFAULT_RIGHT_TITLE = 'Untitled 2';
 
 export default function TextComparePage() {
-  const router = useRouter();
+  useEffect(() => {
+    trackAnalyticsEvent('tool_open', { tool_type: 'text' });
+  }, []);
 
   const [leftText, setLeftText]   = useState('');
   const [rightText, setRightText] = useState('');
@@ -38,6 +41,9 @@ export default function TextComparePage() {
   const [diffCount, setDiffCount]     = useState(0);
   const [currentDiff, setCurrentDiff] = useState(-1);
   const [diffFilter, setDiffFilter]   = useState<DiffFilter>('all');
+  const [comparisonStrategy, setComparisonStrategy] = useState('auto');
+  const [comparisonResult, setComparisonResult] = useState<CanonicalComparisonResult | null>(null);
+  const [structuredOptions, setStructuredOptions] = useState<StructuredCompareOptions>({});
   const [showMinor, setShowMinor]     = useState(true);
   const [comparisonOptions, setComparisonOptions] = useState<ComparisonOptions>({
     ignoreWhitespace: 'none',
@@ -144,48 +150,80 @@ export default function TextComparePage() {
   }, [navigateDiff]);
 
   // ── Compute diff (debounced) ──────────────────────────────────────────────
-  function scheduleTextDiff(left: string, right: string) {
-    if (diffTimer.current) clearTimeout(diffTimer.current);
-    diffTimer.current = setTimeout(() => runTextDiff(left, right), 300);
-  }
-
-  function runTextDiff(left: string, right: string, opts = comparisonOptions) {
+  const runTextDiff = useCallback((left: string, right: string, opts = comparisonOptions) => {
     if (!left && !right) {
       setDiffOps([]);
       setDiffCount(0);
+      setComparisonResult(null);
       setStatusMsg('Ready — paste or type text to compare');
       setStatusRight('');
       return;
     }
+    const result = compareContent(left, right, {
+      strategy: comparisonStrategy,
+      leftName: leftTitle,
+      rightName: rightTitle,
+      lineOptions: opts,
+      structuredOptions,
+    });
+    setComparisonResult(result);
+    const needsSpecializedView =
+      result.selectedStrategy !== 'text-line-diff' || result.errors.length > 0 || result.status === 'unsupported';
+    if (needsSpecializedView) {
+      setDiffOps([]);
+      setDiffCount(result.summary.differenceCount);
+      setStatusMsg(result.errors[0] ?? (result.status === 'identical'
+        ? 'Structures are identical'
+        : result.status === 'unsupported'
+          ? 'Comparison is unavailable for this input'
+          : `${result.summary.differenceCount} structural difference${result.summary.differenceCount === 1 ? '' : 's'} found`));
+      setStatusRight(result.selectedStrategy);
+      return;
+    }
     const ops = computeLineDiff(left, right, opts);
-    const diffs = ops.filter(op => op.type !== 'equal').length;
+    const diffs = result.summary.differenceCount;
     setDiffOps(ops);
     setDiffCount(diffs);
-    setStatusMsg(`${diffs} difference${diffs !== 1 ? 's' : ''} found`);
-    setStatusRight(`${countLines(left)} / ${countLines(right)} lines`);
-  }
+    setStatusMsg(result.warnings[0] ?? `${diffs} difference${diffs !== 1 ? 's' : ''} found`);
+    setStatusRight(`${result.detectedTypes.join(' / ')} · ${countLines(left)} / ${countLines(right)} lines`);
+    trackAnalyticsEvent('comparison_completed', {
+      tool_type: 'text',
+      success: true,
+      difference_count: diffs,
+    });
+  }, [comparisonOptions, comparisonStrategy, leftTitle, rightTitle, structuredOptions]);
+
+  const scheduleTextDiff = useCallback((left: string, right: string) => {
+    if (diffTimer.current) clearTimeout(diffTimer.current);
+    diffTimer.current = setTimeout(() => runTextDiff(left, right), 300);
+  }, [runTextDiff]);
 
   // ── Text change handlers ──────────────────────────────────────────────────
   const handleLeftChange = useCallback((text: string) => {
     setLeftText(text);
     textRef.current.left = text;
     scheduleTextDiff(text, textRef.current.right);
-  }, [comparisonOptions]);
+  }, [scheduleTextDiff]);
 
   const handleRightChange = useCallback((text: string) => {
     setRightText(text);
     textRef.current.right = text;
     scheduleTextDiff(textRef.current.left, text);
-  }, [comparisonOptions]);
+  }, [scheduleTextDiff]);
 
-  // ── Re-run when comparison options change ─────────────────────────────────
-  const optionsRef = useRef(comparisonOptions);
+  // ── Re-run when comparison strategy or options change ──────────────────────
+  const optionsRef = useRef({ comparisonOptions, comparisonStrategy, structuredOptions });
   useEffect(() => {
-    if (optionsRef.current !== comparisonOptions) {
-      optionsRef.current = comparisonOptions;
+    const previous = optionsRef.current;
+    if (
+      previous.comparisonOptions !== comparisonOptions ||
+      previous.comparisonStrategy !== comparisonStrategy ||
+      previous.structuredOptions !== structuredOptions
+    ) {
+      optionsRef.current = { comparisonOptions, comparisonStrategy, structuredOptions };
       runTextDiff(textRef.current.left, textRef.current.right, comparisonOptions);
     }
-  }, [comparisonOptions]);
+  }, [comparisonOptions, comparisonStrategy, structuredOptions, runTextDiff]);
 
   const updateOption = <K extends keyof ComparisonOptions>(key: K, value: ComparisonOptions[K]) => {
     setComparisonOptions(prev => ({ ...prev, [key]: value }));
@@ -197,7 +235,7 @@ export default function TextComparePage() {
     try {
       const [handle] = await window.showOpenFilePicker({ multiple: false });
       const file = await handle.getFile();
-      const content = await file.text();
+      const content = await decodeTextFile(file);
       if (side === 'left') {
         handleLeftChange(content);
         setLeftTitle(file.name);
@@ -260,81 +298,19 @@ export default function TextComparePage() {
     textRef.current.right = '';
     setDiffOps([]);
     setDiffCount(0);
+    setComparisonResult(null);
     setStatusMsg('Ready — paste or type text to compare');
     setStatusRight('');
     addToast('Cleared', 'info');
   }
 
   const hasDiffs = diffCount > 0;
+  const showStructuredResult = !!comparisonResult && (
+    comparisonResult.selectedStrategy !== 'text-line-diff' ||
+    comparisonResult.errors.length > 0 ||
+    comparisonResult.status === 'unsupported'
+  );
   const showInlineTools = !!inlineTools && (inlineTools.canUndo || inlineTools.canRedo);
-
-  // ── Menu definitions ──────────────────────────────────────────────────────
-  const menus: MenuDefinition[] = useMemo(() => [
-    {
-      label: 'Session',
-      items: [
-        { label: 'New Text Compare', action: handleClear },
-        { label: 'New File Compare', action: () => router.push('/files') },
-        { label: 'New Folder Compare', action: () => router.push('/folders') },
-        { separator: true },
-        { label: 'Home', action: () => router.push('/'), shortcut: 'Alt+Home' },
-        { separator: true },
-        { label: 'Close Tab', action: () => window.close() },
-      ],
-    },
-    {
-      label: 'Edit',
-      items: [
-        { label: 'Clear Left',  action: () => { handleLeftChange(''); setLeftTitle(DEFAULT_LEFT_TITLE); } },
-        { label: 'Clear Right', action: () => { handleRightChange(''); setRightTitle(DEFAULT_RIGHT_TITLE); } },
-        { label: 'Clear Both',  action: handleClear },
-        { separator: true },
-        { label: 'Swap Sides', action: handleSwap },
-      ],
-    },
-    {
-      label: 'File',
-      items: [
-        { label: 'Load Left from File…',  action: () => loadFromFile('left'),  disabled: !fsApiSupported },
-        { label: 'Load Right from File…', action: () => loadFromFile('right'), disabled: !fsApiSupported },
-        { separator: true },
-        { label: 'Save Left to File…',  action: () => saveToFile('left'),  disabled: !fsApiSupported || !leftText },
-        { label: 'Save Right to File…', action: () => saveToFile('right'), disabled: !fsApiSupported || !rightText },
-      ],
-    },
-    {
-      label: 'View',
-      items: [
-        { label: 'Show All',             action: () => setDiffFilter('all'),     checked: diffFilter === 'all' },
-        { label: 'Show Differences Only',action: () => setDiffFilter('diffs'),   checked: diffFilter === 'diffs' },
-        { label: 'Show Same Only',       action: () => setDiffFilter('same'),    checked: diffFilter === 'same' },
-        { label: 'Show Context',         action: () => setDiffFilter('context'), checked: diffFilter === 'context' },
-        { separator: true },
-        { label: 'Show Line Numbers', action: () => updateOption('showLineNumbers', !comparisonOptions.showLineNumbers), checked: comparisonOptions.showLineNumbers },
-      ],
-    },
-    {
-      label: 'Tools',
-      items: [
-        { label: 'Ignore Whitespace: None',     action: () => updateOption('ignoreWhitespace', 'none'),     checked: comparisonOptions.ignoreWhitespace === 'none' },
-        { label: 'Ignore Whitespace: Trailing', action: () => updateOption('ignoreWhitespace', 'trailing'), checked: comparisonOptions.ignoreWhitespace === 'trailing' },
-        { label: 'Ignore Whitespace: All',      action: () => updateOption('ignoreWhitespace', 'all'),      checked: comparisonOptions.ignoreWhitespace === 'all' },
-        { separator: true },
-        { label: 'Case Sensitive',      action: () => updateOption('caseSensitive', !comparisonOptions.caseSensitive),         checked: comparisonOptions.caseSensitive },
-        { label: 'Ignore Line Endings', action: () => updateOption('ignoreLineEndings', !comparisonOptions.ignoreLineEndings), checked: comparisonOptions.ignoreLineEndings },
-        { separator: true },
-        { label: 'Options…', action: () => setShowOptions(v => !v) },
-      ],
-    },
-    {
-      label: 'Help',
-      items: [
-        { label: 'Keyboard Shortcuts', action: () => setShowShortcuts(true) },
-        { separator: true },
-        { label: 'About QZL Compare', action: () => setShowAbout(true) },
-      ],
-    },
-  ], [diffFilter, comparisonOptions, leftText, rightText, fsApiSupported, router]);
 
   return (
     <ErrorBoundary fallback={(error, reset) => (
@@ -374,11 +350,14 @@ export default function TextComparePage() {
           : 'Text Compare'}
       />
 
-      {/* Menu bar */}
-      <MenuBar menus={menus} />
-
       {/* Toolbar */}
       <div className="workspace-toolbar flex min-h-14 items-center gap-1 px-3 border-b shrink-0 overflow-x-auto">
+        <StrategySelector
+          result={comparisonResult}
+          value={comparisonStrategy}
+          onChange={setComparisonStrategy}
+        />
+        <div className="w-px h-6 bg-[var(--qzl-border)]/40 mx-0.5" />
         {/* View filter */}
         <ToolBtn icon="✱" label="All"     active={diffFilter === 'all'}     onClick={() => setDiffFilter('all')}     title="Show all lines" />
         <ToolBtn icon="≠" label="Diffs"   active={diffFilter === 'diffs'}   onClick={() => setDiffFilter('diffs')}   title="Show differences only" />
@@ -397,6 +376,9 @@ export default function TextComparePage() {
         {/* Copy */}
         <ToolBtn icon="→" label="Copy" onClick={() => { handleRightChange(textRef.current.left);  addToast('Copied left → right', 'success'); }} disabled={!leftText}  title="Copy left → right (Ctrl+L)" accent />
         <ToolBtn icon="←" label="Copy" onClick={() => { handleLeftChange(textRef.current.right);  addToast('Copied right → left', 'success'); }} disabled={!rightText} title="Copy right → left (Ctrl+R)" accent />
+
+        <div className="w-px h-6 bg-[var(--qzl-border)]/40 mx-0.5" />
+        <ToolBtn icon="×" label="Reset" onClick={handleClear} disabled={!leftText && !rightText} title="Clear both sides and start a new comparison" />
 
         {showInlineTools && inlineTools && (
           <>
@@ -478,22 +460,38 @@ export default function TextComparePage() {
 
       {/* Main content: always show editor + diff view */}
       <main className="flex-1 overflow-hidden flex flex-col bg-[var(--qzl-background)]">
-        <TextCompareView
-          ops={filteredOps}
-          leftText={leftText}
-          rightText={rightText}
-          leftPath={leftTitle}
-          rightPath={rightTitle}
-          onLeftChange={handleLeftChange}
-          onRightChange={handleRightChange}
-          onSaveLeft={() => saveToFile('left')}
-          onSaveRight={() => saveToFile('right')}
-          onLoadLeft={() => loadFromFile('left')}
-          onLoadRight={() => loadFromFile('right')}
-          fsApiSupported={fsApiSupported}
-          onToolStateChange={setInlineTools}
-          defaultShowEditors={true}
-        />
+        {showStructuredResult && comparisonResult ? (
+          <StructuredComparisonView
+            leftText={leftText}
+            rightText={rightText}
+            leftTitle={leftTitle}
+            rightTitle={rightTitle}
+            result={comparisonResult}
+            structuredOptions={structuredOptions}
+            lineOps={diffOps}
+            onLeftChange={handleLeftChange}
+            onRightChange={handleRightChange}
+            onStructuredOptionsChange={setStructuredOptions}
+            onTextDiff={() => setComparisonStrategy('text-line-diff')}
+          />
+        ) : (
+          <TextCompareView
+            ops={filteredOps}
+            leftText={leftText}
+            rightText={rightText}
+            leftPath={leftTitle}
+            rightPath={rightTitle}
+            onLeftChange={handleLeftChange}
+            onRightChange={handleRightChange}
+            onSaveLeft={() => saveToFile('left')}
+            onSaveRight={() => saveToFile('right')}
+            onLoadLeft={() => loadFromFile('left')}
+            onLoadRight={() => loadFromFile('right')}
+            fsApiSupported={fsApiSupported}
+            onToolStateChange={setInlineTools}
+            defaultShowEditors={true}
+          />
+        )}
       </main>
 
       {/* Status bar */}

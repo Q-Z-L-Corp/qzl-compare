@@ -342,6 +342,7 @@ export default function CompareApp() {
     const from = fromSide === 'left' ? leftFile : rightFile;
     const to   = toSide   === 'left' ? leftFile : rightFile;
     if (!from || !to) { addToast('Both files must be open', 'error'); return; }
+    if (!to.handle) { addToast('Disk overwrite is unavailable for native file selections', 'info'); return; }
 
     try {
       const perm = await to.handle.requestPermission({ mode: 'readwrite' });

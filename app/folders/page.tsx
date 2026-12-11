@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { Button, Card, Input } from '@qzlcorp/react';
 import { List, type RowComponentProps } from 'react-window';
 import type { ComparisonOptions, DiffOp, DirInfo, FileInfo, FileFilterConfig, FolderTreeNode, ToastMessage } from '@/types';
@@ -10,7 +9,6 @@ import { listChildren } from '@/lib/fsUtils';
 import { useDiff } from '@/hooks/useDiff';
 import { useFolderCompare } from '@/hooks/useFolderCompare';
 import { useTabs, type CompareTab } from '@/hooks/useTabs';
-import MenuBar, { type MenuDefinition } from '@/components/MenuBar';
 import ToolBtn from '@/components/ToolBtn';
 import LoadingView from '@/components/LoadingView';
 import TextCompareView from '@/components/TextCompareView';
@@ -19,8 +17,10 @@ import Toast from '@/components/Toast';
 import TabBar from '@/components/TabBar';
 import TabContent from '@/components/TabContent';
 import ErrorBoundary from '@/components/ErrorBoundary';
-import EmptyState from '@/components/EmptyState';
 import WorkspaceHeader from '@/components/WorkspaceHeader';
+import FolderDropZone from '@/components/FolderDropZone';
+import { trackAnalyticsEvent } from '@/lib/analytics';
+import { shouldShowFolderTabBar } from '@/lib/folderTabs';
 
 type SortBy = 'name' | 'size' | 'modified';
 type SortOrder = 'asc' | 'desc';
@@ -67,9 +67,12 @@ const ROW_HEIGHT = 30;
 const EMPTY_SELECTION_ITEMS: CompareSelectionItem[] = [];
 
 export default function FolderComparePage() {
-  const router = useRouter();
   const { computeDiff } = useDiff();
   const { scanFolders } = useFolderCompare();
+
+  useEffect(() => {
+    trackAnalyticsEvent('tool_open', { tool_type: 'folder' });
+  }, []);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [filesOnlyMode, setFilesOnlyMode] = useState(false);
@@ -149,17 +152,6 @@ export default function FolderComparePage() {
   const activeIgnoredDirNames = activeFolderState?.ignoredDirNames ?? [];
   const activeSelectionItems = activeFolderState?.selectedItems ?? EMPTY_SELECTION_ITEMS;
 
-  const longPressGuide = useMemo(() => {
-    if (!activeTab || activeTab.type !== 'folder') return '';
-    if (activeSelectionItems.length === 0) {
-      return 'Long-press and hold a file/folder to select it for compare';
-    }
-    const first = activeSelectionItems[0];
-    const kind = first.isDirectory ? 'folder' : 'file';
-    const itemName = first.path.split('/').pop() || first.path;
-    return `1/2 selected (${kind}: ${itemName}) - long-press another ${kind} to compare`;
-  }, [activeTab, activeSelectionItems]);
-
   useEffect(() => {
     if (!activeTab || activeTab.type !== 'folder') return;
     if (folderTabState[activeTab.id]) return;
@@ -201,6 +193,11 @@ export default function FolderComparePage() {
         const diffCount = flattenNodes(nodes).filter(n => !n.isDirectory && n.status === 'different').length;
         nextStatusMsg = `Folder comparison complete — ${diffCount} modified`;
         nextStatusRight = `${fileCount} files`;
+        trackAnalyticsEvent('comparison_completed', {
+          tool_type: 'folder',
+          success: true,
+          difference_count: diffCount,
+        });
       } else if (left) {
         nextStatusMsg = `Previewing left folder: ${left.name}`;
         nextStatusRight = `${fileCount} files`;
@@ -229,11 +226,14 @@ export default function FolderComparePage() {
     }
   }, [scanFolders, addToast, filterConfig, createEmptyFolderState]);
 
-  const openFolder = useCallback(async (side: 'left' | 'right') => {
-    if (!fsApiSupported) return;
+  const openFolder = useCallback(async (
+    side: 'left' | 'right',
+    droppedHandle?: FileSystemDirectoryHandle,
+  ) => {
+    if (!fsApiSupported && !droppedHandle) return;
     if (!activeTab || activeTab.type !== 'folder') return;
     try {
-      const handle = await window.showDirectoryPicker({ mode: 'read' });
+      const handle = droppedHandle ?? await window.showDirectoryPicker({ mode: 'read' });
       const info: DirInfo = { handle, name: handle.name };
       const currentState = folderTabState[activeTab.id] ?? createEmptyFolderState();
       const nextLeft = side === 'left' ? info : currentState.leftDir;
@@ -488,33 +488,6 @@ export default function FolderComparePage() {
     return () => window.removeEventListener('keydown', handler);
   }, [activeTab, closeTab, activateNext, activatePrevious]);
 
-  const menus: MenuDefinition[] = useMemo(() => [
-    {
-      label: 'Session',
-      items: [
-        { label: 'Home', action: () => router.push('/') },
-        { separator: true },
-        { label: 'Open Left Folder…', action: () => openFolder('left') },
-        { label: 'Open Right Folder…', action: () => openFolder('right') },
-        { label: 'Refresh', action: refreshFolders, disabled: !activeLeftDir && !activeRightDir },
-      ],
-    },
-    {
-      label: 'Tabs',
-      items: [
-        { label: 'Next Tab', action: activateNext, shortcut: 'Ctrl+Tab' },
-        { label: 'Previous Tab', action: activatePrevious, shortcut: 'Ctrl+Shift+Tab' },
-        { label: 'Close Active Tab', action: () => activeTab?.closable !== false && closeTab(activeTab.id), shortcut: 'Ctrl+W', disabled: !activeTab || activeTab.closable === false },
-      ],
-    },
-    {
-      label: 'Help',
-      items: [
-        { label: 'About QZL Compare', action: () => setShowAbout(true) },
-      ],
-    },
-  ], [router, refreshFolders, openFolder, activeLeftDir, activeRightDir, activateNext, activatePrevious, activeTab, closeTab]);
-
   return (
     <ErrorBoundary fallback={(error, reset) => (
       <div className="flex h-screen bg-[var(--qzl-background-strong)]">
@@ -546,11 +519,7 @@ export default function FolderComparePage() {
     <div className="flex flex-col h-screen overflow-hidden">
       <WorkspaceHeader activeHref="/folders" title="Folder Compare" />
 
-      <MenuBar menus={menus} />
-
       <div className="workspace-toolbar flex min-h-14 items-center gap-1 px-3 border-b shrink-0 overflow-x-auto">
-        <ToolBtn icon="📂" label="Open Left" onClick={() => openFolder('left')} />
-        <ToolBtn icon="📂" label="Open Right" onClick={() => openFolder('right')} />
         <ToolBtn icon="↻" label="Refresh" onClick={refreshFolders} disabled={!activeLeftDir && !activeRightDir} />
 
         {showInlineTools && inlineTools && (
@@ -584,11 +553,6 @@ export default function FolderComparePage() {
         <div className="w-px h-6 bg-[var(--qzl-border)]/40 mx-0.5" />
         <ToolBtn icon="📄" label="Files only" active={filesOnlyMode} onClick={() => setFilesOnlyMode(v => !v)} />
         <div className="w-px h-6 bg-[var(--qzl-border)]/40 mx-0.5" />
-        {activeTab?.type === 'folder' && (
-          <span className="px-2 text-[11px] text-[var(--qzl-text-muted)] select-none whitespace-nowrap">
-            {longPressGuide}
-          </span>
-        )}
         <ToolBtn icon="⚙️" label="Filters" onClick={() => setShowFilterDialog(true)} />
         {activeFileTab && (
           <>
@@ -601,24 +565,55 @@ export default function FolderComparePage() {
         <div className="flex-1" />
       </div>
 
-      <TabBar tabs={tabs} activeTabId={activeTabId} onSwitch={setActiveTabId} onClose={closeTab} />
+      {shouldShowFolderTabBar(tabs.length) && (
+        <TabBar tabs={tabs} activeTabId={activeTabId} onSwitch={setActiveTabId} onClose={closeTab} />
+      )}
 
       {activeTab?.type === 'folder' && (
-        <div className="grid shrink-0 bg-[var(--qzl-background)]" style={{ gridTemplateColumns: '1fr 3px 1fr' }}>
-          <PathBar
-            sideLabel="Left folder"
-            path={activeLeftLabel}
-            placeholder="Select the left folder to preview"
-            onOpen={() => openFolder('left')}
-            fsApiSupported={fsApiSupported}
+        <div className="grid shrink-0 grid-cols-1 gap-2 border-b border-[var(--qzl-border)] bg-[var(--qzl-background)] p-2 md:grid-cols-2">
+          <FolderDropZone
+            side="left"
+            label="Original Folder"
+            folderName={activeLeftLabel}
+            supported={fsApiSupported}
+            compact={!!activeLeftDir}
+            onBrowse={() => openFolder('left')}
+            onHandle={handle => openFolder('left', handle)}
+            onRemove={() => {
+              if (!activeTab) return;
+              setFolderTabState(prev => ({
+                ...prev,
+                [activeTab.id]: {
+                  ...(prev[activeTab.id] ?? createEmptyFolderState()),
+                  leftDir: null,
+                  leftLabel: '',
+                  statusMsg: 'Ready — select folders to compare',
+                },
+              }));
+              void refreshTree(activeTab.id, null, activeRightDir, undefined, '', activeRightLabel);
+            }}
           />
-          <div className="bg-[var(--qzl-border)]/30" />
-          <PathBar
-            sideLabel="Right folder"
-            path={activeRightLabel}
-            placeholder="Select the right folder to preview"
-            onOpen={() => openFolder('right')}
-            fsApiSupported={fsApiSupported}
+          <FolderDropZone
+            side="right"
+            label="Modified Folder"
+            folderName={activeRightLabel}
+            supported={fsApiSupported}
+            compact={!!activeRightDir}
+            onBrowse={() => openFolder('right')}
+            onHandle={handle => openFolder('right', handle)}
+            onRemove={() => {
+              if (!activeTab) return;
+              setFolderTabState(prev => ({
+                ...prev,
+                [activeTab.id]: {
+                  ...(prev[activeTab.id] ?? createEmptyFolderState()),
+                  rightDir: null,
+                  rightLabel: '',
+                  statusMsg: 'Ready — select folders to compare',
+                },
+              }));
+              void refreshTree(activeTab.id, activeLeftDir, null, undefined, activeLeftLabel, '');
+            }}
           />
         </div>
       )}
@@ -764,6 +759,10 @@ export default function FolderComparePage() {
 }
 
 async function saveTabFile(file: FileInfo, addToast: (message: string, type?: ToastMessage['type']) => void) {
+  if (!file.handle) {
+    addToast('Browser-selected files do not provide disk overwrite access', 'info');
+    return;
+  }
   try {
     const perm = await file.handle.requestPermission({ mode: 'readwrite' });
     if (perm !== 'granted') {
@@ -788,42 +787,6 @@ function flattenNodes(nodes: FolderTreeNode[]): FolderTreeNode[] {
     }
   }
   return result;
-}
-
-function PathBar({ sideLabel, path, placeholder, onOpen, fsApiSupported }: {
-  sideLabel: string;
-  path: string;
-  placeholder: string;
-  onOpen: () => void;
-  fsApiSupported: boolean;
-}) {
-  return (
-    <div className="flex flex-col bg-[var(--qzl-surface)] overflow-hidden">
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-[var(--qzl-border)]/25 text-[11px] uppercase tracking-[0.16em] text-[var(--qzl-text-soft)]">
-        <span>{sideLabel}</span>
-        <span className="text-[var(--qzl-text-muted)] normal-case tracking-normal">{path ? 'Selected' : 'Empty'}</span>
-      </div>
-      <div className="flex items-center gap-1 px-2 py-1.5">
-        <Input
-          type="text"
-          readOnly
-          value={path}
-          placeholder={placeholder}
-          title={path || placeholder}
-          className="!min-h-9 !h-9 !min-w-0 !flex-1 !rounded-xl !px-3 !py-1.5 !text-[13px] !font-mono truncate cursor-default"
-        />
-        {fsApiSupported && (
-          <button
-            onClick={onOpen}
-            className="shrink-0 w-7 h-7 flex items-center justify-center rounded bg-[var(--qzl-surface)] border border-[var(--qzl-border)]/50 text-[var(--qzl-text-muted)] hover:text-[var(--qzl-text)] hover:bg-[var(--qzl-surface-muted)] transition-colors"
-            title="Browse for folder"
-          >
-            📂
-          </button>
-        )}
-      </div>
-    </div>
-  );
 }
 
 function FilterDialog({ config, onApply, onClose }: {

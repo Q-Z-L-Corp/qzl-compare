@@ -5,8 +5,10 @@ import './globals.css';
 import FeedbackWidget from '@/components/FeedbackWidget';
 import Script from 'next/script';
 import '@qzlcorp/react/styles.css';
+import AnalyticsRouter from '@/components/AnalyticsRouter';
 
 const BASE_URL = 'https://compare.qz-l.com';
+const GA_MEASUREMENT_ID = 'G-7FLWKP07XC';
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -16,11 +18,11 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(BASE_URL),
   title: {
-    default: 'QZL Compare — Free Online File, Folder & Text Diff Tool',
+    default: 'Free Online File, Folder, Text & Image Comparison Tool | QZL Compare',
     template: '%s | QZL Compare',
   },
   description:
-    'Compare files, folders, and text online for free. Instant side-by-side diff with line-level highlighting — no install, no upload, all processing in your browser.',
+    'Compare text, files, folders, and images online for free. Find differences instantly with private, browser-based comparison tools. No installation or account required.',
   keywords: [
     'compare files online',
     'compare folders online',
@@ -32,6 +34,8 @@ export const metadata: Metadata = {
     'text compare',
     'diff checker',
     'free diff tool',
+    'image comparison',
+    'image diff',
   ],
   authors: [{ name: 'QZL Compare', url: BASE_URL }],
   robots: {
@@ -45,25 +49,25 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     url: BASE_URL,
-    title: 'QZL Compare — Free Online File, Folder & Text Diff Tool',
+    title: 'Free Online File, Folder, Text & Image Comparison Tool',
     description:
-      'Compare files, folders, and text online for free. Instant side-by-side diff with line-level highlighting — no install, no upload.',
+      'Compare text, files, folders, and images online for free. Browser-based, private, and no account required.',
     siteName: 'QZL Compare',
     images: [
       {
-        url: '/og-image.png',
+        url: '/og-image.svg',
         width: 1200,
         height: 630,
-        alt: 'QZL Compare — online file & folder diff tool',
+        alt: 'QZL Compare — browser-based file, folder, and text diff tool',
       },
     ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'QZL Compare — Free Online File, Folder & Text Diff Tool',
+    title: 'Free Online File, Folder, Text & Image Comparison Tool',
     description:
-      'Compare files, folders, and text online for free. Instant side-by-side diff, no install required.',
-    images: ['/og-image.png'],
+      'Compare text, files, folders, and images privately in your browser. No installation or account required.',
+    images: ['/og-image.svg'],
   },
   icons: {
     icon: [
@@ -97,6 +101,8 @@ const jsonLd = {
     'Compare two folders side by side',
     'Line-by-line file diff with character-level highlights',
     'Real-time text comparison with inline editing',
+    'Automatic JSON, YAML, XML, CSV, TOML, JavaScript, and TypeScript comparison',
+    'Local image comparison with overlay, wipe, and pixel heatmap',
     'Gutter copy buttons to sync changes left and right',
     'All processing in browser — files are never uploaded',
     'No install, no signup required',
@@ -111,10 +117,30 @@ const websiteLd = {
   description: 'Free online diff tool — compare files, folders, and text in your browser.',
 };
 
+const organizationLd = {
+  '@context': 'https://schema.org',
+  '@type': 'Organization',
+  name: 'QZL Compare',
+  url: BASE_URL,
+};
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className="h-full" data-qzl-theme="dark">
       <head>
+        <Script
+          async
+          src={`https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`}
+          strategy="afterInteractive"
+        />
+        <Script id="google-analytics" strategy="afterInteractive">
+          {`
+            window.dataLayer = window.dataLayer || [];
+            function gtag(){dataLayer.push(arguments);}
+            gtag('js', new Date());
+            gtag('config', '${GA_MEASUREMENT_ID}', { send_page_view: false });
+          `}
+        </Script>
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
@@ -123,21 +149,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteLd) }}
         />
-        {/* Monetag in-page push tag */}
-        <Script id="monetag-in-page-push" strategy="afterInteractive">
-          {`(function(s){s.dataset.zone='12172421',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))`}
-        </Script>
-        {/* Adsterra social bar */}
-        <Script id="adsterra-social-bar" strategy="afterInteractive">
-          {`(function(s){s.dataset.zone='12172421',s.src='https://bauval.org/14/6ea03aae32b109158dee52a286058c02'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))`}
-        </Script>
-        <Script
-          src="https://bauval.org/14/6ea03aae32b109158dee52a286058c02"
-          strategy="afterInteractive"
-          data-cfasync="false"
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationLd) }}
         />
       </head>
-      <body className="h-full antialiased selection:bg-[#66a8ff] selection:text-[#07121d] overflow-hidden">
+      <body className="min-h-full antialiased selection:bg-[#66a8ff] selection:text-[#07121d] overflow-x-hidden">
+        <AnalyticsRouter />
         {children}
         <FeedbackWidget />
         <Analytics />
